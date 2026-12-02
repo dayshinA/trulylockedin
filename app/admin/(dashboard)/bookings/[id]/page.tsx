@@ -27,6 +27,7 @@ import {
 } from "../../_components/admin-ui";
 import { Tip } from "../../_components/help";
 import { StatusBadge } from "../booking-list";
+import { MoveBookingForm } from "./move-booking-form";
 
 export const metadata: Metadata = {
   title: "Booking",
@@ -153,6 +154,7 @@ export default async function BookingDetailPage({
               "Client, online, as a guest"
             ),
           ],
+          ...movedRows(booking, settings.timezone),
           ...(booking.termsVersion
             ? ([
                 [
@@ -230,8 +232,18 @@ export default async function BookingDetailPage({
             ? ", and refunds their deposit"
             : ""}
           . You can&rsquo;t undo a cancellation, so if you only need to move
-          the time, make a new booking first and then cancel this one.
+          the time, use <strong>Change date or time</strong> instead: it keeps
+          the booking, its price and any deposit.
         </Tip>
+      )}
+
+      {booking.status === "confirmed" && (
+        <MoveBookingForm
+          id={booking.id}
+          date={booking.date}
+          start={booking.start}
+          hasEmail={!!client.email}
+        />
       )}
 
       {actions.length > 0 && (
@@ -335,4 +347,15 @@ function depositRows(
     case "refund_failed":
       return [["Deposit", `${amount} paid, refund failed`]];
   }
+}
+
+// Each change of date/time, newest first.
+function movedRows(booking: Booking, timeZone: string): [string, string][] {
+  return (booking.moves ?? []).toReversed().map((move) => {
+    const at = utcMsToLocal(Date.parse(move.at), timeZone);
+    return [
+      "Moved",
+      `From ${formatLocalDate(move.fromDate)}, ${move.fromStart}, by ${move.by === "client" ? "the client" : "you"} on ${formatLocalDate(at.date)}`,
+    ];
+  });
 }

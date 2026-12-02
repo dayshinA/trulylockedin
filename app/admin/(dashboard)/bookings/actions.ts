@@ -6,7 +6,13 @@ import { z } from "zod";
 import { verifyAdmin } from "@/lib/auth/dal";
 import { parseManualBookingForm } from "@/lib/booking/admin-forms";
 import { refundDeposit } from "@/lib/booking/deposit";
-import { bookingStatusSchema, docIdSchema } from "@/lib/booking/schemas";
+import { moveMessage } from "@/lib/booking/move";
+import {
+  bookingStatusSchema,
+  docIdSchema,
+  localDateSchema,
+  localTimeSchema,
+} from "@/lib/booking/schemas";
 import { notifyBooking } from "@/lib/email/booking-emails";
 import { bookingRepository } from "@/lib/booking/server";
 import {
@@ -18,6 +24,7 @@ import {
   OWNER_REJECTION_MESSAGES,
   REJECTION_MESSAGES,
 } from "@/lib/booking/validate";
+import { formatLocalDate } from "@/lib/format";
 import { invalid, type FormState } from "../_components/form-state";
 
 const statusInput = z.object({
@@ -131,5 +138,57 @@ export async function createManualBookingAction(
     message: `Booked ${booking.client.name} for ${booking.start}–${booking.end}.`,
     bookingId: booking.id,
     managePath: `/book/${booking.ref}#t=${cancelToken}`,
+  };
+}
+
+const moveInput = z.object({
+  id: docIdSchema,
+  date: localDateSchema,
+  start: localTimeSchema.refine((t) => t !== "24:00", "Pick a start time"),
+});
+
+// The owner moving a confirmed booking: any time with a free chair (owner
+// mode, like manual bookings). Price and deposit stay; the client is emailed.
+export async function moveBookingAction(
+  _previous: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  await verifyAdmin();
+  const parsed = moveInput.safeParse({
+    id: formData.get("id"),
+    date: formData.get("date"),
+    start: formData.get("start"),
+  });
+  if (!parsed.success) {
+    const errors = z.flattenError(parsed.error).fieldErrors;
+    return invalid({
+      ...(errors.date && { date: ["Pick a date"] }),
+      ...(errors.start && { start: ["Pick a start time"] }),
+    });
+  }
+
+  const result = await bookingRepository().moveBooking({
+    ...parsed.data,
+    mode: "owner",
+    now: new Date(),
+  });
+  if (!result.ok) {
+    return {
+      status: "error",
+      message:
+        result.reason === "same_time"
+          ? "That's already the booking's time."
+          : (OWNER_REJECTION_MESSAGES[
+              result.reason as keyof typeof OWNER_REJECTION_MESSAGES
+            ] ?? moveMessage(result.reason)),
+    };
+  }
+
+  const { booking } = result;
+  notifyBooking({ kind: "moved", id: booking.id });
+  refresh();
+  return {
+    status: "success",
+    message: `Moved to ${formatLocalDate(booking.date, "long")}, ${booking.start}–${booking.end}.${booking.client.email ? " The client has been emailed." : ""}`,
   };
 }

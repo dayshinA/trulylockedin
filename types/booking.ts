@@ -155,6 +155,14 @@ export type BookingStatus =
 
 export type BookingSource = "online" | "admin";
 
+// One change of date/time. The booking keeps its id, ref, price and deposit.
+export type BookingMove = {
+  at: string;
+  by: "client" | "owner";
+  fromDate: LocalDate;
+  fromStart: LocalTime;
+};
+
 // "client" applies every public rule; "owner" (manual bookings from the admin)
 // skips hours, notice, advance window, blocks and buffer but still refuses clashes.
 export type BookingMode = "client" | "owner";
@@ -210,6 +218,9 @@ export type Booking = {
   // While awaiting_deposit: after this the time is free again, even if the
   // Stripe "expired" webhook never arrives.
   holdExpiresAt?: string;
+  // Every change of date/time, oldest first. Its length is also the calendar
+  // invites' SEQUENCE, so each update replaces the event it follows.
+  moves?: BookingMove[];
   adminNotes?: string;
   createdAt: string;
   updatedAt: string;

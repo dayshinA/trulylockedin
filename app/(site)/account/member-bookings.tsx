@@ -4,6 +4,7 @@ import { STATUS_LABELS } from "@/lib/booking/labels";
 import type { MemberBooking } from "@/lib/booking/member-bookings";
 import { formatLocalDate, formatPrice, PRICED_ON_THE_DAY } from "@/lib/format";
 import { CancelButton } from "./cancel-button";
+import { MoveBookingButton } from "./move-booking-button";
 
 export function BookingRow({
   booking,
@@ -43,6 +44,13 @@ export function BookingRow({
           · Ref <span className="font-mono">{booking.ref}</span>
         </p>
       </div>
+      {booking.canMove && (
+        <MoveBookingButton
+          id={booking.id}
+          date={booking.date}
+          start={booking.start}
+        />
+      )}
       {booking.canCancel && (
         <CancelButton
           kind="booking"

@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import type {
+  Booking,
+  BookingSettings,
   BookingStatus,
   DepositStatus,
   LocalDate,
@@ -37,6 +39,8 @@ export type BookingSummary = {
   notes?: string;
   deposit?: { amountPence: number; status: DepositStatus };
   canCancel: boolean;
+  // Same cut-off as cancelling; the price and deposit stay as booked.
+  canMove: boolean;
 };
 
 export type ManageResult =
@@ -95,6 +99,34 @@ function notFound(raw: unknown): string {
     : NOT_FOUND_LINK;
 }
 
+export function bookingSummary(
+  booking: Booking,
+  settings: BookingSettings,
+  now: Date,
+): BookingSummary {
+  const canCancel = canClientCancel(booking, settings, now);
+  return {
+    ref: booking.ref,
+    serviceName: booking.service.name,
+    optionNames: (booking.service.options ?? []).map((o) => o.name),
+    date: booking.date,
+    start: booking.start,
+    end: booking.end,
+    status: booking.status,
+    clientName: booking.client.name,
+    pricePence: booking.service.priceFromPence,
+    premium: booking.service.premium === true,
+    priceOnTheDay: booking.service.priceOnTheDay === true,
+    notes: booking.client.notes,
+    deposit: booking.deposit && {
+      amountPence: booking.deposit.amountPence,
+      status: booking.deposit.status,
+    },
+    canCancel,
+    canMove: canCancel,
+  };
+}
+
 export async function findManagedBooking(
   repo: BookingRepository,
   raw: unknown,
@@ -103,28 +135,7 @@ export async function findManagedBooking(
   const booking = await authorise(repo, raw);
   if (!booking) return { ok: false, error: notFound(raw) };
   const settings = await repo.getSettings();
-  return {
-    ok: true,
-    booking: {
-      ref: booking.ref,
-      serviceName: booking.service.name,
-      optionNames: (booking.service.options ?? []).map((o) => o.name),
-      date: booking.date,
-      start: booking.start,
-      end: booking.end,
-      status: booking.status,
-      clientName: booking.client.name,
-      pricePence: booking.service.priceFromPence,
-      premium: booking.service.premium === true,
-      priceOnTheDay: booking.service.priceOnTheDay === true,
-      notes: booking.client.notes,
-      deposit: booking.deposit && {
-        amountPence: booking.deposit.amountPence,
-        status: booking.deposit.status,
-      },
-      canCancel: canClientCancel(booking, settings, now),
-    },
-  };
+  return { ok: true, booking: bookingSummary(booking, settings, now) };
 }
 
 export async function cancelManagedBooking(
