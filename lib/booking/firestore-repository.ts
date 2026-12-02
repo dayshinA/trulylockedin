@@ -33,11 +33,13 @@ import {
   type CreateBookingResult,
   type DeleteCategoryResult,
   type DepositPayment,
+  type MoveBookingInput,
+  type MoveBookingResult,
   type SaveResult,
   type StatusChangeResult,
 } from "./repository";
 import { quoteForBooking } from "./quote";
-import { canTransition, dayRulesFor } from "./rules";
+import { canClientCancel, canTransition, dayRulesFor } from "./rules";
 import {
   bookedTimeSchema,
   bookingSchema,
@@ -107,8 +109,13 @@ function parseDayEntries(snap: DocumentSnapshot): [string, BookedTime][] {
   ]);
 }
 
-function parseBookedTimes(snap: DocumentSnapshot, nowMs: number): BookedTime[] {
+function parseBookedTimes(
+  snap: DocumentSnapshot,
+  nowMs: number,
+  excludeId?: string,
+): BookedTime[] {
   return parseDayEntries(snap)
+    .filter(([id]) => id !== excludeId)
     .map(([, entry]) => entry)
     .filter((entry) => blocksTime(entry, nowMs));
 }
@@ -170,13 +177,20 @@ export class FirestoreBookingRepository implements BookingRepository {
       .sort((a, b) => a.startUtc.localeCompare(b.startUtc));
   }
 
-  async getBookedTimes(date: LocalDate, now: Date) {
+  async getBookedTimes(date: LocalDate, now: Date, excludeId?: string) {
     if (!parseLocalDate(date)) return [];
     const snaps = await this.db.getAll(...this.nearbyDayRefs(date));
-    return snaps.flatMap((snap) => parseBookedTimes(snap, now.getTime()));
+    return snaps.flatMap((snap) =>
+      parseBookedTimes(snap, now.getTime(), excludeId),
+    );
   }
 
-  async getBookedTimesBetween(from: LocalDate, to: LocalDate, now: Date) {
+  async getBookedTimesBetween(
+    from: LocalDate,
+    to: LocalDate,
+    now: Date,
+    excludeId?: string,
+  ) {
     const result = new Map<LocalDate, BookedTime[]>();
     if (!parseLocalDate(from) || !parseLocalDate(to)) return result;
     const snap = await this.db
@@ -185,7 +199,7 @@ export class FirestoreBookingRepository implements BookingRepository {
       .where(FieldPath.documentId(), "<=", to)
       .get();
     for (const doc of snap.docs) {
-      result.set(doc.id, parseBookedTimes(doc, now.getTime()));
+      result.set(doc.id, parseBookedTimes(doc, now.getTime(), excludeId));
     }
     return result;
   }
@@ -375,6 +389,119 @@ export class FirestoreBookingRepository implements BookingRepository {
         { merge: true },
       );
       return { ok: true, booking: stripUndefined(booking) };
+    });
+  }
+
+  moveBooking(input: MoveBookingInput): Promise<MoveBookingResult> {
+    if (!docIdSchema.safeParse(input.id).success) {
+      return Promise.resolve({ ok: false, reason: "not_found" });
+    }
+    if (!parseLocalDate(input.date)) {
+      return Promise.resolve({ ok: false, reason: "invalid_date" });
+    }
+    return this.db.runTransaction(async (tx) => {
+      const bookingRef = this.bookingsCol.doc(input.id);
+      const snap = await tx.get(bookingRef);
+      if (!snap.exists) return { ok: false, reason: "not_found" } as const;
+      const booking = parseBooking(snap);
+      if (booking.status !== "confirmed") {
+        return { ok: false, reason: "not_movable" } as const;
+      }
+
+      // The new date's neighbourhood plus the date it's leaving, each once.
+      const dates = [
+        ...new Set([
+          ...[-1, 0, 1].map((d) => addDays(input.date, d)),
+          booking.date,
+        ]),
+      ];
+      const [settingsSnap, weeklySnap, overrideSnap, ...daySnaps] =
+        await tx.getAll(
+          this.settingsRef,
+          this.weeklyRef,
+          this.overrideRef(input.date),
+          ...dates.map((date) => this.dayRef(date)),
+        );
+      const settings = parseSettings(settingsSnap);
+      if (
+        input.mode === "client" &&
+        !canClientCancel(booking, settings, input.now)
+      ) {
+        return { ok: false, reason: "too_late" } as const;
+      }
+
+      const result = validateBookingRequest({
+        date: input.date,
+        start: input.start,
+        // Already booked, so it's moved even if the service has since been
+        // hidden; its length is the one booked.
+        service: { active: true, durationMin: booking.service.durationMin },
+        weekly: parseWeekly(weeklySnap),
+        override: parseOverride(overrideSnap),
+        bookings: daySnaps.flatMap((day) =>
+          parseBookedTimes(day, input.now.getTime(), booking.id),
+        ),
+        settings,
+        now: input.now,
+        mode: input.mode,
+      });
+      if (!result.ok) return result;
+      const { slot } = result;
+      if (slot.startUtc === booking.startUtc) {
+        return { ok: false, reason: "same_time" } as const;
+      }
+
+      const updatedAt = input.now.toISOString();
+      const moves = [
+        ...(booking.moves ?? []),
+        {
+          at: updatedAt,
+          by: input.mode,
+          fromDate: booking.date,
+          fromStart: booking.start,
+        } as const,
+      ];
+      const moved: Booking = {
+        ...booking,
+        date: slot.date,
+        start: slot.start,
+        end: slot.end,
+        startUtc: slot.startUtc,
+        endUtc: slot.endUtc,
+        moves,
+        updatedAt,
+      };
+      tx.update(bookingRef, {
+        date: moved.date,
+        start: moved.start,
+        end: moved.end,
+        startUtc: moved.startUtc,
+        endUtc: moved.endUtc,
+        moves,
+        updatedAt,
+      });
+      if (booking.date !== moved.date) {
+        tx.set(
+          this.dayRef(booking.date),
+          { bookings: { [booking.id]: FieldValue.delete() } },
+          { merge: true },
+        );
+      }
+      tx.set(
+        this.dayRef(moved.date),
+        {
+          date: moved.date,
+          bookings: {
+            [booking.id]: {
+              startUtc: moved.startUtc,
+              endUtc: moved.endUtc,
+              status: moved.status,
+            },
+          },
+        },
+        { merge: true },
+      );
+      return { ok: true, booking: moved } as const;
     });
   }
 

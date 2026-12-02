@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import type { BookingSummary } from "@/lib/booking/manage";
 import { cancelMyBooking, getMyBooking } from "../actions";
-import { BookingDetails } from "../booking-details";
+import { BookingDetails, movedMessage } from "../booking-details";
 
 // The token lives in the URL fragment (#t=…), which browsers never send to the
 // server or in Referer headers, so it is read here and passed to the action.
@@ -54,6 +54,10 @@ export function ManageBooking({ bookingRef }: { bookingRef: string }) {
     );
   }
 
+  function moved(booking: BookingSummary) {
+    setState({ kind: "ready", booking, message: movedMessage(booking) });
+  }
+
   if (state.kind === "loading") {
     return <p className="mt-8 text-muted">Loading your booking…</p>;
   }
@@ -81,7 +85,9 @@ export function ManageBooking({ bookingRef }: { bookingRef: string }) {
     <BookingDetails
       booking={state.booking}
       message={state.message}
+      access={{ ref: bookingRef, token: readToken() }}
       onCancel={cancel}
+      onMoved={moved}
     />
   );
 }

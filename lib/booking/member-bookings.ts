@@ -27,6 +27,8 @@ export type MemberBooking = {
   // A paid deposit, kept if the client cancels.
   depositPaidPence: number | null;
   canCancel: boolean;
+  // Same cut-off as cancelling.
+  canMove: boolean;
   // Null when the service can't be booked online any more.
   bookAgainHref: string | null;
 };
@@ -81,6 +83,7 @@ export async function loadMemberBookings(
       depositPaidPence:
         booking.deposit?.status === "paid" ? booking.deposit.amountPence : null,
       canCancel: canClientCancel(booking, settings, now),
+      canMove: canClientCancel(booking, settings, now),
       bookAgainHref: service ? bookAgainHref(service.id, optionIds) : null,
     };
   };

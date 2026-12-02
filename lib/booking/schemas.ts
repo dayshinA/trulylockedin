@@ -195,6 +195,16 @@ export const bookingSchema = z.object({
     })
     .optional(),
   holdExpiresAt: z.iso.datetime().optional(),
+  moves: z
+    .array(
+      z.object({
+        at: z.iso.datetime(),
+        by: z.enum(["client", "owner"]),
+        fromDate: localDateSchema,
+        fromStart: localTimeSchema,
+      }),
+    )
+    .optional(),
   adminNotes: z.string().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

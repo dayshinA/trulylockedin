@@ -51,8 +51,9 @@ function inviteFile(b: Booking, invite: Invite): string {
     `METHOD:${invite.method}`,
     "BEGIN:VEVENT",
     `UID:${invite.uid}`,
-    // A cancellation must outrank the invitation it replaces.
-    `SEQUENCE:${cancel ? 1 : 0}`,
+    // Each update must outrank the one it replaces: every move of the
+    // booking adds one, and a cancellation one more.
+    `SEQUENCE:${(b.moves?.length ?? 0) + (cancel ? 1 : 0)}`,
     `DTSTAMP:${icsTime(Date.now())}`,
     `DTSTART:${icsTime(Date.parse(b.startUtc))}`,
     `DTEND:${icsTime(Date.parse(b.endUtc))}`,

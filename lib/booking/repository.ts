@@ -69,6 +69,30 @@ export type ConfirmDepositResult =
   // the hold lapsed. The booking (if any) is now cancelled; refund the payment.
   | { kind: "refund"; booking: Booking | null };
 
+export type MoveBookingInput = {
+  id: string;
+  // "client": a schedule date and one of its offered start times, with every
+  // public rule, up to minNoticeHours before the current start. "owner": the
+  // real date and any time with a free chair.
+  date: LocalDate;
+  start: LocalTime;
+  mode: BookingMode;
+  now: Date;
+};
+
+export type MoveRejection =
+  | BookingRejection
+  | "not_found"
+  // Only confirmed bookings move.
+  | "not_movable"
+  // Client mode: the current appointment is too close to change online.
+  | "too_late"
+  | "same_time";
+
+export type MoveBookingResult =
+  | { ok: true; booking: Booking }
+  | { ok: false; reason: MoveRejection };
+
 export type StatusChangeResult =
   | { ok: true; booking: Booking }
   | { ok: false; reason: "not_found" | "invalid_transition" };
@@ -85,13 +109,19 @@ export interface BookingRepository {
   // Times that can block availability on a schedule date at `now`: that
   // date's bookings and the dates either side (appointments run past
   // midnight). Cancelled bookings and lapsed deposit holds excluded.
-  getBookedTimes(date: LocalDate, now: Date): Promise<BookedTime[]>;
+  // `excludeId` leaves one booking out (the one being moved).
+  getBookedTimes(
+    date: LocalDate,
+    now: Date,
+    excludeId?: string,
+  ): Promise<BookedTime[]>;
   // The same for every date in [from, to], in one read; dates without
   // bookings are missing from the map.
   getBookedTimesBetween(
     from: LocalDate,
     to: LocalDate,
     now: Date,
+    excludeId?: string,
   ): Promise<Map<LocalDate, BookedTime[]>>;
   getBooking(id: string): Promise<Booking | null>;
   // Inactive services are returned too; callers decide (availability rejects them).
@@ -116,6 +146,11 @@ export interface BookingRepository {
   // deposit is created as awaiting_deposit, holding its time until
   // holdExpiresAt.
   createBooking(input: CreateBookingInput): Promise<CreateBookingResult>;
+  // Atomic, like createBooking: re-checks the new time against freshly read
+  // rules and bookings (leaving this booking's own time out), then moves it
+  // and its bookingDays entry. Service, price, deposit and ref stay; the move
+  // is added to `moves`.
+  moveBooking(input: MoveBookingInput): Promise<MoveBookingResult>;
   // The Stripe payment page made for a held booking.
   attachCheckoutSession(id: string, checkoutSessionId: string): Promise<void>;
   // Atomic. Safe to call repeatedly and concurrently for the same payment.
@@ -196,17 +231,20 @@ export async function loadAvailableSlots(
     date,
     service,
     now,
+    excludeBookingId,
   }: {
     date: LocalDate;
     service: AvailabilityInput["service"];
     now: Date;
+    // Moving a booking: its own time doesn't count as taken.
+    excludeBookingId?: string;
   },
 ): Promise<Slot[]> {
   const [settings, weekly, override, bookings] = await Promise.all([
     repo.getSettings(),
     repo.getWeekly(),
     repo.getOverride(date),
-    repo.getBookedTimes(date, now),
+    repo.getBookedTimes(date, now, excludeBookingId),
   ]);
   return getAvailableSlots({
     date,
@@ -228,11 +266,13 @@ export async function loadOpenDays(
     to,
     service,
     now,
+    excludeBookingId,
   }: {
     from: LocalDate;
     to: LocalDate;
     service: AvailabilityInput["service"];
     now: Date;
+    excludeBookingId?: string;
   },
 ): Promise<LocalDate[]> {
   const [settings, weekly, overrides, booked] = await Promise.all([
@@ -240,7 +280,12 @@ export async function loadOpenDays(
     repo.getWeekly(),
     repo.listOverrides(from),
     // One day either side: appointments can run past midnight.
-    repo.getBookedTimesBetween(addDays(from, -1), addDays(to, 1), now),
+    repo.getBookedTimesBetween(
+      addDays(from, -1),
+      addDays(to, 1),
+      now,
+      excludeBookingId,
+    ),
   ]);
   const overrideFor = new Map(overrides.map((o) => [o.date, o]));
   const open: LocalDate[] = [];
