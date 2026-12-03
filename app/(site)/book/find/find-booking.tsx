@@ -6,7 +6,7 @@ import { useRef, useState, useTransition } from "react";
 import { Field, FormAlert, inputClass, primaryButtonClass } from "@/components/site/form-field";
 import type { BookingSummary } from "@/lib/booking/manage";
 import { cancelMyBooking, getMyBooking } from "../actions";
-import { BookingDetails, movedMessage } from "../booking-details";
+import { BookingDetails } from "../booking-details";
 import { useErrorFocus } from "@/lib/use-error-focus";
 
 type Found = {
@@ -65,11 +65,7 @@ export function FindBooking() {
         <BookingDetails
           booking={found.booking}
           message={found.message}
-          access={found.credentials}
           onCancel={cancel}
-          onMoved={(booking) =>
-            setFound({ ...found, booking, message: movedMessage(booking) })
-          }
         />
         <div className="mt-10 flex flex-wrap gap-x-6 border-t border-line pt-6">
           <button

@@ -5,9 +5,7 @@ import { useState, useTransition } from "react";
 import { DetailRows } from "@/components/site/detail-rows";
 import { STATUS_LABELS } from "@/lib/booking/labels";
 import type { BookingSummary } from "@/lib/booking/manage";
-import type { MoveAccess } from "@/lib/booking/move";
 import { formatLocalDate, formatPrice } from "@/lib/format";
-import { MovePicker } from "./move-picker";
 
 // What the client hears about each status, under the details.
 const STATUS_NOTES: Record<BookingSummary["status"], string> = {
@@ -19,26 +17,20 @@ const STATUS_NOTES: Record<BookingSummary["status"], string> = {
   no_show: "We missed you at this appointment.",
 };
 
-// The client's view of one booking, with a two-tap cancel and a change of
-// date/time. Shared by the private manage link (/book/{ref}) and "Find my
-// booking" (/book/find).
+// The client's view of one booking, with a two-tap cancel. Shared by the
+// private manage link (/book/{ref}) and "Find my booking" (/book/find).
+// Changing the date or time is done by the salon in the admin.
 export function BookingDetails({
   booking,
   message,
-  access,
   onCancel,
-  onMoved,
 }: {
   booking: BookingSummary;
   message?: string;
-  // How the move actions prove the booking is the client's.
-  access: MoveAccess;
   // Resolves once the cancel request has finished (the parent updates state).
   onCancel: () => Promise<void>;
-  onMoved: (booking: BookingSummary) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [moving, setMoving] = useState(false);
   const [cancelling, startCancel] = useTransition();
 
   function cancel() {
@@ -106,17 +98,7 @@ export function BookingDetails({
         </p>
       )}
 
-      {moving && booking.canMove ? (
-        <MovePicker
-          access={access}
-          current={{ date: booking.date, start: booking.start }}
-          onClose={() => setMoving(false)}
-          onMoved={(moved) => {
-            setMoving(false);
-            onMoved(moved);
-          }}
-        />
-      ) : booking.canCancel ? (
+      {booking.canCancel ? (
         confirming ? (
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <p className="w-full">
@@ -146,24 +128,13 @@ export function BookingDetails({
             </button>
           </div>
         ) : (
-          <div className="mt-8 flex flex-wrap gap-3">
-            {booking.canMove && (
-              <button
-                type="button"
-                onClick={() => setMoving(true)}
-                className="min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-on-brand transition-colors hover:bg-brand-hover"
-              >
-                Change date or time
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setConfirming(true)}
-              className="min-h-11 rounded-full border border-brand px-6 text-sm text-ink transition-colors hover:border-brand"
-            >
-              Cancel booking
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
+            className="mt-8 min-h-11 rounded-full border border-brand px-6 text-sm text-ink transition-colors hover:border-brand"
+          >
+            Cancel booking
+          </button>
         )
       ) : (
         booking.status !== "cancelled" &&
@@ -206,8 +177,4 @@ export function depositRows(
         : `${formatPrice(deposit.amountPence)}, refund in progress`,
     ],
   ];
-}
-
-export function movedMessage(booking: BookingSummary): string {
-  return `Done! Your appointment is now ${formatLocalDate(booking.date, "long")}, ${booking.start}–${booking.end}.`;
 }
