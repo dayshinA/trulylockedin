@@ -39,8 +39,6 @@ export type BookingSummary = {
   notes?: string;
   deposit?: { amountPence: number; status: DepositStatus };
   canCancel: boolean;
-  // Same cut-off as cancelling; the price and deposit stay as booked.
-  canMove: boolean;
 };
 
 export type ManageResult =
@@ -104,7 +102,6 @@ export function bookingSummary(
   settings: BookingSettings,
   now: Date,
 ): BookingSummary {
-  const canCancel = canClientCancel(booking, settings, now);
   return {
     ref: booking.ref,
     serviceName: booking.service.name,
@@ -122,8 +119,7 @@ export function bookingSummary(
       amountPence: booking.deposit.amountPence,
       status: booking.deposit.status,
     },
-    canCancel,
-    canMove: canCancel,
+    canCancel: canClientCancel(booking, settings, now),
   };
 }
 

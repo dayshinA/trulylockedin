@@ -43,6 +43,7 @@ next-env.d.ts
 
 CLAUDE.md
 .claude/
+docs/
 # firebase service account keys
 *-firebase-adminsdk-*.json
 
